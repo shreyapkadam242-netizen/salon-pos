@@ -78,7 +78,7 @@
         <option value="Cash">Cash</option>
         <option value="Card">Card</option>
       </select>
-      <button class="btn" onclick="submitBill()">Complete & Save Bill</button>
+      <button class="btn" id="save-btn" onclick="submitBill()">Complete & Save Bill</button>
     </div>
   </div>
 
@@ -126,10 +126,25 @@
       <div class="stat-box"><div>Low Stock Alerts</div><div class="stat-val" id="rep-low">0</div></div>
     </div>
 
+    <div class="card" id="edit-card" style="display:none;">
+      <h3>Edit Bill</h3>
+      <label>Client name<input id="edit-name"></label>
+      <label>Phone number<input id="edit-phone" inputmode="tel"></label>
+      <label>Stylist<input id="edit-stylist"></label>
+      <label>Services<input id="edit-services"></label>
+      <label>Amount before GST (₹)<input id="edit-subtotal" type="number" min="0"></label>
+      <label style="display:flex; align-items:center; gap:8px; margin-bottom:12px;">
+        <input type="checkbox" id="edit-gst" style="width:auto; margin:0;"> Add 18% GST
+      </label>
+      <label>Payment mode<select id="edit-mode"><option>UPI</option><option>Cash</option><option>Card</option></select></label>
+      <button class="btn" id="edit-save" onclick="saveEdit()">Save Changes</button>
+      <button class="btn" style="background:#6b7280; margin-top:8px;" onclick="closeEdit()">Cancel</button>
+    </div>
+
     <div class="card">
       <h3>Recent Bills</h3>
       <table>
-        <thead><tr><th>Client</th><th>Services</th><th>Total</th><th>Mode</th></tr></thead>
+        <thead><tr><th>Client</th><th>Services</th><th>Total</th><th>Mode</th><th></th></tr></thead>
         <tbody id="bills-list"></tbody>
       </table>
     </div>
@@ -147,6 +162,22 @@
 
 <script>
 let cart = [];
+let services = [];
+let savingBill = false;
+
+// Returns null if the server confirms the save, otherwise a message
+async function sendJSON(url, data, method = 'POST') {
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(data)
+    });
+    if (res.ok) return null;
+    if (res.status === 400) return (await res.json()).error;
+  } catch (e) {}
+  return "Could not confirm the save. Check the list before trying again.";
+}
 
 function showTab(id, btn) {
   document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
@@ -162,10 +193,10 @@ async function loadAll() {
 
 async function loadServices() {
   const res = await fetch('/api/services');
-  const data = await res.json();
+  services = await res.json();
   const grid = document.getElementById('pos-services');
-  grid.innerHTML = data.map(s => `
-    <button class="svc-btn" onclick='addToCart(${JSON.stringify(s)})'>
+  grid.innerHTML = services.map((s, i) => `
+    <button class="svc-btn" onclick="addToCart(services[${i}])">
       <div class="svc-cat">${s.category}</div>
       <div class="svc-name">${s.name}</div>
       <div class="svc-price">₹${s.price} • ${s.duration_mins}m</div>
@@ -203,6 +234,7 @@ function renderCart() {
 }
 
 async function submitBill() {
+  if (savingBill) return;
   const name = document.getElementById('client-name').value.trim();
   const phone = document.getElementById('client-phone').value.trim();
   const stylist = document.getElementById('stylist-name').value.trim() || 'Staff';
@@ -213,11 +245,13 @@ async function submitBill() {
   const summary = cart.map(i => i.name).join(', ');
   const apply_gst = document.getElementById('gst-toggle').checked;
 
-  await fetch('/api/bills', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ client_name: name, client_phone: phone, stylist, services_summary: summary, subtotal, apply_gst, payment_mode: mode })
-  });
+  const button = document.getElementById('save-btn');
+  savingBill = true;
+  button.disabled = true;
+  const error = await sendJSON('/api/bills', { client_name: name, client_phone: phone, stylist, services_summary: summary, subtotal, apply_gst, payment_mode: mode });
+  savingBill = false;
+  button.disabled = false;
+  if (error) return alert(error);
   alert("Bill saved successfully!");
   cart = [];
   document.getElementById('client-name').value = '';
@@ -233,11 +267,8 @@ async function addService() {
   const duration_mins = document.getElementById('new-svc-dur').value;
   if (!name || !price) return alert("Enter service name and price.");
 
-  await fetch('/api/services', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ name, category, price, duration_mins })
-  });
+  const error = await sendJSON('/api/services', { name, category, price, duration_mins: duration_mins || 30 });
+  if (error) return alert(error);
   alert("Service added!");
   document.getElementById('new-svc-name').value = '';
   document.getElementById('new-svc-price').value = '';
@@ -275,11 +306,8 @@ async function addProduct() {
   const stock = document.getElementById('inv-stock').value;
   if (!name || !stock) return alert("Enter product name and stock.");
 
-  await fetch('/api/inventory', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ name, brand, stock })
-  });
+  const error = await sendJSON('/api/inventory', { name, brand, stock });
+  if (error) return alert(error);
   document.getElementById('inv-name').value = '';
   document.getElementById('inv-brand').value = '';
   document.getElementById('inv-stock').value = '';
@@ -296,12 +324,53 @@ async function loadSummary() {
   document.getElementById('rep-low').innerText = s.low_stock_count;
 }
 
+let bills = [];
+let editingId = null;
+
 async function loadBills() {
   const res = await fetch('/api/bills');
-  const data = await res.json();
-  document.getElementById('bills-list').innerHTML = data.map(b => `
-    <tr><td>${b.client_name}<br><small>${b.date}</small></td><td>${b.services_summary}</td><td>₹${b.total_amount}</td><td>${b.payment_mode}</td></tr>
+  bills = await res.json();
+  document.getElementById('bills-list').innerHTML = bills.map((b, i) => `
+    <tr><td>${b.client_name}<br><small>${b.date}</small></td><td>${b.services_summary}</td><td>₹${b.total_amount}</td><td>${b.payment_mode}</td><td><button class="btn btn-sm" onclick="openEdit(${i})">Edit</button></td></tr>
   `).join('');
+}
+
+function openEdit(i) {
+  const b = bills[i];
+  editingId = b.id;
+  const set = (id, value) => document.getElementById(id).value = value;
+  set('edit-name', b.client_name);
+  set('edit-phone', b.client_phone);
+  set('edit-stylist', b.stylist);
+  set('edit-services', b.services_summary);
+  set('edit-subtotal', b.subtotal);
+  set('edit-mode', b.payment_mode);
+  document.getElementById('edit-gst').checked = b.gst_amount > 0;
+  const card = document.getElementById('edit-card');
+  card.style.display = 'block';
+  card.scrollIntoView();
+}
+
+function closeEdit() {
+  editingId = null;
+  document.getElementById('edit-card').style.display = 'none';
+}
+
+async function saveEdit() {
+  const button = document.getElementById('edit-save');
+  if (editingId === null || button.disabled) return;
+  const get = id => document.getElementById(id).value;
+  button.disabled = true;
+  const error = await sendJSON(`/api/bills/${editingId}`, {
+    client_name: get('edit-name'), client_phone: get('edit-phone'), stylist: get('edit-stylist'),
+    services_summary: get('edit-services'), subtotal: get('edit-subtotal'),
+    apply_gst: document.getElementById('edit-gst').checked, payment_mode: get('edit-mode')
+  }, 'PUT');
+  button.disabled = false;
+  if (error) return alert(error);
+  closeEdit();
+  alert("Bill updated.");
+  loadAll();
 }
 
 async function loadClients() {
