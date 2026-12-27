@@ -1,3 +1,5 @@
+import hmac
+import math
 import os
 import sys
 from datetime import datetime, date
@@ -24,6 +26,21 @@ app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {'pool_pre_ping': True}
 
 db = SQLAlchemy(app)
+
+# --- LOGIN ---
+# Set SALON_PASSWORD to protect the app (username can be anything).
+# Without it, the app only opens on the computer it is running on.
+@app.before_request
+def require_login():
+    password = os.environ.get('SALON_PASSWORD')
+    if not password:
+        if request.remote_addr == '127.0.0.1' and 'X-Forwarded-For' not in request.headers:
+            return None
+        return 'Set SALON_PASSWORD to use this app from another device.', 403
+    auth = request.authorization
+    if auth and auth.password and hmac.compare_digest(auth.password.encode(), password.encode()):
+        return None
+    return 'Login required', 401, {'WWW-Authenticate': 'Basic realm="Salon POS"'}
 
 # --- DATABASE MODELS ---
 class Service(db.Model):
@@ -59,6 +76,79 @@ class Bill(db.Model):
     payment_mode = db.Column(db.String(20), default='UPI')
     created_at = db.Column(db.DateTime, default=datetime.now)
 
+# --- INPUT CHECKS ---
+class InputError(Exception):
+    pass
+
+@app.errorhandler(InputError)
+def input_error(e):
+    return jsonify({"error": str(e)}), 400
+
+def body():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise InputError("Invalid request.")
+    return data
+
+def text(value, label):
+    value = str(value or '').strip()
+    if not value:
+        raise InputError(label + " is required.")
+    return value
+
+def number(value, label, whole=False, minimum=0):
+    try:
+        result = int(str(value).strip()) if whole else float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise InputError(label + " must be a number.")
+    if not math.isfinite(result) or result < minimum:
+        raise InputError(f"{label} must be {minimum} or more.")
+    return result
+
+def indian_mobile(value):
+    """Return the 10-digit number, or None. Accepts +91, 0, spaces and dashes."""
+    raw = str(value or '').strip()
+    if any(ch not in '0123456789+-() ' for ch in raw):
+        return None
+    digits = ''.join(ch for ch in raw if ch in '0123456789')
+    if len(digits) == 12 and digits.startswith('91'):
+        digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith('0'):
+        digits = digits[1:]
+    return digits if len(digits) == 10 and digits[0] in '6789' else None
+
+def find_client(phone):
+    client = Client.query.filter_by(phone=phone).first()
+    if client:
+        return client
+    # Records saved before phone checks may be written differently
+    return next((c for c in Client.query.all() if indian_mobile(c.phone) == phone), None)
+
+def read_bill(data):
+    phone = indian_mobile(data.get('client_phone'))
+    if not phone:
+        raise InputError("Enter a valid 10-digit mobile number.")
+    subtotal = number(data.get('subtotal'), "Amount")
+    gst = round(subtotal * 0.18, 2) if data.get('apply_gst') else 0.0
+    return dict(
+        client_name=text(data.get('client_name'), "Client name"),
+        client_phone=phone,
+        stylist=text(data.get('stylist'), "Stylist"),
+        services_summary=text(data.get('services_summary'), "Services"),
+        subtotal=subtotal,
+        gst_amount=gst,
+        total_amount=round(subtotal + gst, 2),
+        payment_mode=data.get('payment_mode') or 'UPI',
+    )
+
+def add_visit(name, phone, total):
+    client = find_client(phone)
+    if client:
+        client.visits += 1
+        client.total_spent = round(client.total_spent + total, 2)
+    else:
+        db.session.add(Client(name=name, phone=phone, visits=1, total_spent=total))
+
 # --- AUTO-SEED STARTER DATA ---
 def seed_data():
     if Service.query.count() == 0:
@@ -92,12 +182,12 @@ def index():
 @app.route('/api/services', methods=['GET', 'POST'])
 def handle_services():
     if request.method == 'POST':
-        data = request.json
+        data = body()
         new_svc = Service(
-            name=data['name'],
-            category=data['category'],
-            price=float(data['price']),
-            duration_mins=int(data.get('duration_mins', 30))
+            name=text(data.get('name'), "Service name"),
+            category=text(data.get('category'), "Category"),
+            price=number(data.get('price'), "Price"),
+            duration_mins=number(data.get('duration_mins', 30), "Duration", whole=True, minimum=1)
         )
         db.session.add(new_svc)
         db.session.commit()
@@ -112,51 +202,55 @@ def handle_services():
 @app.route('/api/bills', methods=['GET', 'POST'])
 def handle_bills():
     if request.method == 'POST':
-        data = request.json
-        subtotal = float(data['subtotal'])
-        apply_gst = data.get('apply_gst', False)
-        gst = round(subtotal * 0.18, 2) if apply_gst else 0.0
-        total = round(subtotal + gst, 2)
-
-        # Update or create client record
-        phone = data['client_phone'].strip()
-        client = Client.query.filter_by(phone=phone).first()
-        if client:
-            client.visits += 1
-            client.total_spent += total
-        else:
-            client = Client(name=data['client_name'], phone=phone, visits=1, total_spent=total)
-            db.session.add(client)
-
-        bill = Bill(
-            client_name=data['client_name'],
-            client_phone=phone,
-            stylist=data['stylist'],
-            services_summary=data['services_summary'],
-            subtotal=subtotal,
-            gst_amount=gst,
-            total_amount=total,
-            payment_mode=data.get('payment_mode', 'UPI')
-        )
+        fields = read_bill(body())
+        add_visit(fields['client_name'], fields['client_phone'], fields['total_amount'])
+        bill = Bill(**fields)
         db.session.add(bill)
         db.session.commit()
-        return jsonify({"message": "Bill saved", "bill_id": bill.id, "total": total}), 201
+        return jsonify({"message": "Bill saved", "bill_id": bill.id, "total": bill.total_amount}), 201
 
     bills = Bill.query.order_by(Bill.created_at.desc()).limit(30).all()
     return jsonify([{
         "id": b.id, "client_name": b.client_name, "client_phone": b.client_phone,
         "stylist": b.stylist, "services_summary": b.services_summary,
         "total_amount": b.total_amount, "payment_mode": b.payment_mode,
+        "subtotal": b.subtotal, "gst_amount": b.gst_amount,
         "date": b.created_at.strftime("%d-%m-%Y %I:%M %p")
     } for b in bills])
+
+@app.route('/api/bills/<int:bill_id>', methods=['PUT'])
+def edit_bill(bill_id):
+    bill = db.get_or_404(Bill, bill_id)
+    fields = read_bill(body())
+
+    # Take the old bill off its client, then add the corrected one
+    old_phone = indian_mobile(bill.client_phone)
+    old = find_client(old_phone) if old_phone else Client.query.filter_by(phone=bill.client_phone).first()
+    same = old is not None and indian_mobile(old.phone) == fields['client_phone']
+    if same:
+        old.name = fields['client_name']
+        old.total_spent = round(old.total_spent - bill.total_amount + fields['total_amount'], 2)
+    else:
+        if old:
+            old.visits -= 1
+            old.total_spent = round(old.total_spent - bill.total_amount, 2)
+            if old.visits <= 0:
+                db.session.delete(old)
+        add_visit(fields['client_name'], fields['client_phone'], fields['total_amount'])
+
+    for key, value in fields.items():
+        setattr(bill, key, value)
+    db.session.commit()
+    return jsonify({"message": "Bill updated", "total": bill.total_amount})
 
 @app.route('/api/inventory', methods=['GET', 'POST'])
 def handle_inventory():
     if request.method == 'POST':
-        data = request.json
+        data = body()
         item = InventoryItem(
-            name=data['name'], brand=data.get('brand', 'General'),
-            stock=int(data['stock']), min_stock=int(data.get('min_stock', 5))
+            name=text(data.get('name'), "Product name"), brand=data.get('brand') or 'General',
+            stock=number(data.get('stock'), "Stock", whole=True),
+            min_stock=number(data.get('min_stock', 5), "Minimum stock", whole=True)
         )
         db.session.add(item)
         db.session.commit()
