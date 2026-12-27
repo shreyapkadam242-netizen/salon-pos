@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Salon POS & Management</title>
+  <style>
+    :root { --primary: #be185d; --bg: #fdf2f8; --card: #ffffff; --text: #1f2937; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding-bottom: 40px; }
+    header { background: var(--primary); color: white; padding: 15px 20px; display: flex; justify-content: space-between; align-items: center; }
+    header h1 { margin: 0; font-size: 1.25rem; }
+    nav { display: flex; background: white; border-bottom: 1px solid #fbcfe8; overflow-x: auto; }
+    nav button { flex: 1; padding: 12px; border: none; background: none; font-weight: 600; color: #6b7280; cursor: pointer; white-space: nowrap; }
+    nav button.active { color: var(--primary); border-bottom: 3px solid var(--primary); }
+    .container { max-width: 900px; margin: 15px auto; padding: 0 12px; }
+    .section { display: none; }
+    .section.active { display: block; }
+    .card { background: var(--card); padding: 15px; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.06); margin-bottom: 15px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+    .svc-btn { border: 1px solid #fbcfe8; background: #fff; padding: 12px; border-radius: 8px; text-align: left; cursor: pointer; }
+    .svc-btn:active { background: #fce7f3; }
+    .svc-cat { font-size: 0.75rem; color: var(--primary); font-weight: 700; text-transform: uppercase; }
+    .svc-name { font-weight: 600; margin: 4px 0; }
+    .svc-price { color: #374151; font-size: 0.9rem; }
+    input, select { width: 100%; padding: 10px; margin: 6px 0 12px; border: 1px solid #d1d5db; border-radius: 6px; }
+    .btn { background: var(--primary); color: white; border: none; padding: 10px 16px; border-radius: 6px; font-weight: 600; cursor: pointer; width: 100%; }
+    .btn-sm { padding: 5px 10px; width: auto; font-size: 0.85rem; }
+    .cart-item { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #f3f4f6; }
+    .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 15px; }
+    .stat-box { background: white; padding: 15px; border-radius: 10px; text-align: center; box-shadow: 0 2px 6px rgba(0,0,0,0.05); }
+    .stat-val { font-size: 1.4rem; font-weight: 700; color: var(--primary); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e5e7eb; }
+    .low-badge { background: #fee2e2; color: #b91c1c; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 700; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Salon POS</h1>
+  <span id="header-rev">Today: ₹0</span>
+</header>
+
+<nav>
+  <button class="active" onclick="showTab('pos', this)">Billing / POS</button>
+  <button onclick="showTab('services', this)">Services</button>
+  <button onclick="showTab('inventory', this)">Inventory</button>
+  <button onclick="showTab('reports', this)">Reports & Clients</button>
+</nav>
+
+<div class="container">
+
+  <!-- TAB 1: BILLING / POS -->
+  <div id="pos" class="section active">
+    <div class="card">
+      <h3>1. Select Services</h3>
+      <div id="pos-services" class="grid"></div>
+    </div>
+
+    <div class="card">
+      <h3>2. Current Bill</h3>
+      <div id="cart-list">No services selected yet.</div>
+      <div style="margin-top: 12px; font-weight: 700; display: flex; justify-content: space-between;">
+        <span>Total:</span>
+        <span id="cart-total">₹0</span>
+      </div>
+      <label style="display:flex; align-items:center; gap:8px; margin-top:10px;">
+        <input type="checkbox" id="gst-toggle" style="width:auto; margin:0;" onchange="renderCart()"> Add 18% GST
+      </label>
+
+      <hr style="border:none; border-top:1px solid #f3f4f6; margin:15px 0;">
+      <input id="client-name" placeholder="Client Name (e.g., Priya)">
+      <input id="client-phone" placeholder="Phone Number (e.g., 9876543210)">
+      <input id="stylist-name" placeholder="Stylist Name (e.g., Riya)" value="Main Stylist">
+      <select id="payment-mode">
+        <option value="UPI">UPI</option>
+        <option value="Cash">Cash</option>
+        <option value="Card">Card</option>
+      </select>
+      <button class="btn" onclick="submitBill()">Complete & Save Bill</button>
+    </div>
+  </div>
+
+  <!-- TAB 2: SERVICES -->
+  <div id="services" class="section">
+    <div class="card">
+      <h3>Add New Service</h3>
+      <input id="new-svc-name" placeholder="Service Name (e.g., Keratin Treatment)">
+      <select id="new-svc-cat">
+        <option value="Hair">Hair</option>
+        <option value="Skin">Skin</option>
+        <option value="Nails">Nails</option>
+        <option value="Makeup">Makeup</option>
+      </select>
+      <input id="new-svc-price" type="number" placeholder="Price (₹)">
+      <input id="new-svc-dur" type="number" placeholder="Duration (mins)" value="30">
+      <button class="btn" onclick="addService()">Add Service</button>
+    </div>
+  </div>
+
+  <!-- TAB 3: INVENTORY -->
+  <div id="inventory" class="section">
+    <div class="card">
+      <h3>Salon Product Stock</h3>
+      <table>
+        <thead><tr><th>Product</th><th>Stock</th><th>Action</th></tr></thead>
+        <tbody id="inventory-list"></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h3>Add Product</h3>
+      <input id="inv-name" placeholder="Product Name">
+      <input id="inv-brand" placeholder="Brand">
+      <input id="inv-stock" type="number" placeholder="Opening Stock">
+      <button class="btn" onclick="addProduct()">Save Product</button>
+    </div>
+  </div>
+
+  <!-- TAB 4: REPORTS & CLIENTS -->
+  <div id="reports" class="section">
+    <div class="stats">
+      <div class="stat-box"><div>Today's Sales</div><div class="stat-val" id="rep-rev">₹0</div></div>
+      <div class="stat-box"><div>Today's Bills</div><div class="stat-val" id="rep-bills">0</div></div>
+      <div class="stat-box"><div>Total Clients</div><div class="stat-val" id="rep-clients">0</div></div>
+      <div class="stat-box"><div>Low Stock Alerts</div><div class="stat-val" id="rep-low">0</div></div>
+    </div>
+
+    <div class="card">
+      <h3>Recent Bills</h3>
+      <table>
+        <thead><tr><th>Client</th><th>Services</th><th>Total</th><th>Mode</th></tr></thead>
+        <tbody id="bills-list"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3>Top Clients</h3>
+      <table>
+        <thead><tr><th>Name</th><th>Phone</th><th>Visits</th><th>Spent</th></tr></thead>
+        <tbody id="clients-list"></tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+
+<script>
+let cart = [];
+
+function showTab(id, btn) {
+  document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+  document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  btn.classList.add('active');
+  loadAll();
+}
+
+async function loadAll() {
+  await Promise.all([loadServices(), loadInventory(), loadSummary(), loadBills(), loadClients()]);
+}
+
+async function loadServices() {
+  const res = await fetch('/api/services');
+  const data = await res.json();
+  const grid = document.getElementById('pos-services');
+  grid.innerHTML = data.map(s => `
+    <button class="svc-btn" onclick='addToCart(${JSON.stringify(s)})'>
+      <div class="svc-cat">${s.category}</div>
+      <div class="svc-name">${s.name}</div>
+      <div class="svc-price">₹${s.price} • ${s.duration_mins}m</div>
+    </button>
+  `).join('');
+}
+
+function addToCart(svc) {
+  cart.push(svc);
+  renderCart();
+}
+
+function removeFromCart(idx) {
+  cart.splice(idx, 1);
+  renderCart();
+}
+
+function renderCart() {
+  const list = document.getElementById('cart-list');
+  if (cart.length === 0) {
+    list.innerHTML = 'No services selected yet.';
+    document.getElementById('cart-total').innerText = '₹0';
+    return;
+  }
+  let sub = 0;
+  list.innerHTML = cart.map((item, i) => {
+    sub += item.price;
+    return `<div class="cart-item">
+      <span>${item.name}</span>
+      <span>₹${item.price} <button onclick="removeFromCart(${i})" style="border:none;background:none;color:red;cursor:pointer;">✕</button></span>
+    </div>`;
+  }).join('');
+  const gst = document.getElementById('gst-toggle').checked ? sub * 0.18 : 0;
+  document.getElementById('cart-total').innerText = `₹${(sub + gst).toFixed(2)}`;
+}
+
+async function submitBill() {
+  const name = document.getElementById('client-name').value.trim();
+  const phone = document.getElementById('client-phone').value.trim();
+  const stylist = document.getElementById('stylist-name').value.trim() || 'Staff';
+  const mode = document.getElementById('payment-mode').value;
+  if (!name || !phone || cart.length === 0) return alert("Enter client name, phone, and select at least 1 service.");
+
+  const subtotal = cart.reduce((sum, i) => sum + i.price, 0);
+  const summary = cart.map(i => i.name).join(', ');
+  const apply_gst = document.getElementById('gst-toggle').checked;
+
+  await fetch('/api/bills', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ client_name: name, client_phone: phone, stylist, services_summary: summary, subtotal, apply_gst, payment_mode: mode })
+  });
+  alert("Bill saved successfully!");
+  cart = [];
+  document.getElementById('client-name').value = '';
+  document.getElementById('client-phone').value = '';
+  renderCart();
+  loadAll();
+}
+
+async function addService() {
+  const name = document.getElementById('new-svc-name').value.trim();
+  const category = document.getElementById('new-svc-cat').value;
+  const price = document.getElementById('new-svc-price').value;
+  const duration_mins = document.getElementById('new-svc-dur').value;
+  if (!name || !price) return alert("Enter service name and price.");
+
+  await fetch('/api/services', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ name, category, price, duration_mins })
+  });
+  alert("Service added!");
+  document.getElementById('new-svc-name').value = '';
+  document.getElementById('new-svc-price').value = '';
+  loadServices();
+}
+
+async function loadInventory() {
+  const res = await fetch('/api/inventory');
+  const data = await res.json();
+  document.getElementById('inventory-list').innerHTML = data.map(i => `
+    <tr>
+      <td><b>${i.name}</b><br><small>${i.brand}</small> ${i.low_stock ? '<span class="low-badge">LOW</span>' : ''}</td>
+      <td>${i.stock}</td>
+      <td>
+        <button class="btn btn-sm" onclick="changeStock(${i.id}, -1)">-</button>
+        <button class="btn btn-sm" onclick="changeStock(${i.id}, 1)">+</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+async function changeStock(id, change) {
+  await fetch(`/api/inventory/${id}`, {
+    method: 'PUT',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ change })
+  });
+  loadInventory();
+  loadSummary();
+}
+
+async function addProduct() {
+  const name = document.getElementById('inv-name').value.trim();
+  const brand = document.getElementById('inv-brand').value.trim();
+  const stock = document.getElementById('inv-stock').value;
+  if (!name || !stock) return alert("Enter product name and stock.");
+
+  await fetch('/api/inventory', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ name, brand, stock })
+  });
+  document.getElementById('inv-name').value = '';
+  document.getElementById('inv-brand').value = '';
+  document.getElementById('inv-stock').value = '';
+  loadInventory();
+}
+
+async function loadSummary() {
+  const res = await fetch('/api/summary');
+  const s = await res.json();
+  document.getElementById('header-rev').innerText = `Today: ₹${s.today_revenue}`;
+  document.getElementById('rep-rev').innerText = `₹${s.today_revenue}`;
+  document.getElementById('rep-bills').innerText = s.today_bills;
+  document.getElementById('rep-clients').innerText = s.total_clients;
+  document.getElementById('rep-low').innerText = s.low_stock_count;
+}
+
+async function loadBills() {
+  const res = await fetch('/api/bills');
+  const data = await res.json();
+  document.getElementById('bills-list').innerHTML = data.map(b => `
+    <tr><td>${b.client_name}<br><small>${b.date}</small></td><td>${b.services_summary}</td><td>₹${b.total_amount}</td><td>${b.payment_mode}</td></tr>
+  `).join('');
+}
+
+async function loadClients() {
+  const res = await fetch('/api/clients');
+  const data = await res.json();
+  document.getElementById('clients-list').innerHTML = data.map(c => `
+    <tr><td>${c.name}</td><td>${c.phone}</td><td>${c.visits}</td><td>₹${c.total_spent}</td></tr>
+  `).join('');
+}
+
+loadAll();
+</script>
+</body>
+</html>
