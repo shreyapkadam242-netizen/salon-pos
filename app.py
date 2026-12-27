@@ -4,7 +4,7 @@ from datetime import datetime, date
 from flask import Flask, render_template, request, jsonify
 from flask_sqlalchemy import SQLAlchemy
 
-# Handle paths properly for both Termux and Windows PyInstaller .exe
+# Handle paths properly for both local/Windows PyInstaller .exe and Render
 if getattr(sys, 'frozen', False):
     template_folder = os.path.join(sys._MEIPASS, 'templates')
     base_dir = os.path.dirname(sys.executable)
@@ -13,8 +13,15 @@ else:
     base_dir = os.path.abspath(os.path.dirname(__file__))
 
 app = Flask(__name__, template_folder=template_folder)
-app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///' + os.path.join(base_dir, 'salon.db')
+
+# Use Neon/PostgreSQL on Render, or fallback to local SQLite on PC
+db_url = os.environ.get('DATABASE_URL')
+if db_url and db_url.startswith('postgres://'):
+    db_url = db_url.replace('postgres://', 'postgresql://', 1)
+
+app.config['SQLALCHEMY_DATABASE_URI'] = db_url or ('sqlite:///' + os.path.join(base_dir, 'salon.db'))
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {'pool_pre_ping': True}
 
 db = SQLAlchemy(app)
 
@@ -191,9 +198,11 @@ def get_summary():
         "low_stock_count": low_stock_count
     })
 
+# Initialize database tables and starter services on startup (for Render & local)
+with app.app_context():
+    db.create_all()
+    seed_data()
+
 if __name__ == '__main__':
-    with app.app_context():
-        db.create_all()
-        seed_data()
     print("Salon POS running at http://127.0.0.1:5000")
     app.run(host='0.0.0.0', port=5000, debug=False)
